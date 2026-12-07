@@ -132,8 +132,23 @@ spec:
           #push the changes to remote
           git add --sparse ${WORK_DIR}/${DEST_PATH}
           git commit -m "Updating CI Artifacts in ${TASK_NAME}"
-          git pull --no-edit origin ${REPO_BRANCH}
-          git push
+
+          # The artifacts branch is written concurrently by other CI pipelines, so the
+          # remote tip can still move between the pull above and the push, and GitHub
+          # rejects the push as a non-fast-forward. pull --rebase replays our artifact
+          # commit (a unique per-run path, so it can never conflict) onto the fresh
+          # tip; retry in case another run pushes in between again.
+          PUSH_ATTEMPTS=5
+          attempt=1
+          until git pull --rebase origin "${REPO_BRANCH}" && git push; do
+              attempt=$((attempt + 1))
+              if [ "${attempt}" -gt "${PUSH_ATTEMPTS}" ]; then
+                  echo "ERROR: failed to push CI artifacts after ${PUSH_ATTEMPTS} attempts" >&2
+                  return 1
+              fi
+              echo "[WARN] push rejected (remote branch moved); retrying (${attempt}/${PUSH_ATTEMPTS})"
+              sleep 2
+          done
 
     }
     if [[ ! -d "${SOURCE_PATH}" ]] || [[ -d "${SOURCE_PATH}" && -z "$(ls -A ${SOURCE_PATH})" ]]; then
