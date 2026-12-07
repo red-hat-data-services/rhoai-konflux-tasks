@@ -50,7 +50,7 @@ failures=0
 check_cpe() {
   local image_output="$1"
   local expected="$2"
-  local IMAGE_OUTPUT="$image_output" RHOAI_VERSION="${3:-3.6.2}" is_pull_request=false
+  local IMAGE_OUTPUT="$image_output" RHOAI_VERSION="${3:-3.6.2}" is_pull_request="${4:-false}"
   local cpe_id=unset
 
   source <(sed -n '/^      parse_image_reference() {$/,/^      }$/p' "$TASK_YAML" | sed 's/^      //')
@@ -63,6 +63,37 @@ check_cpe() {
     return 1
   }
 }
+
+# Exercise the task's event classification and its downstream CPE behavior.
+check_event_classification() {
+  local PAC_EVENT_TYPE="$1" expected="$2"
+  local SUMMARY_ANNOTATIONS="$3" is_pull_request=unset
+  local expected_cpe='cpe:/a:redhat:openshift_ai:3.6::el9'
+
+  source <(sed -n '/^      is_pull_request_like_event() {$/,/^      }$/p' "$TASK_YAML" | sed 's/^      //')
+  source <(sed -n '/^      # Check if this is a pull request pipeline$/,/^      # Fail if required parameters are not provided$/p' "$TASK_YAML" | sed 's/^      //')
+
+  [[ "$is_pull_request" == "$expected" ]] || {
+    echo "Expected is_pull_request=${expected} for ${PAC_EVENT_TYPE}, got ${is_pull_request}" >&2
+    return 1
+  }
+  if [[ "$expected" == "true" ]]; then
+    expected_cpe=''
+  fi
+  check_cpe quay.io/rhoai/odh-automl-rhel9:rhoai-3.6 "$expected_cpe" 3.6.0 "$is_pull_request"
+}
+
+run_pass "merged PR push retains release CPE" \
+  check_event_classification push false \
+  '{"repo":"pipelines-components","commit":"1649778041520cb1dc85a1d6d6577a93713e8646","eventType":"push","pull_request-id":324}' || failures=$((failures + 1))
+for event in push incoming Push "Tag Push"; do
+  run_pass "${event} ignores PR summary metadata" \
+    check_event_classification "$event" false '{"eventType":"pull_request","pull_request-id":324}' || failures=$((failures + 1))
+done
+for event in pull_request pull_request_labeled on-comment retest-comment retest-all-comment test-comment "Merge Request" MergeRequest; do
+  run_pass "${event} is a PR without summary metadata" \
+    check_event_classification "$event" true '' || failures=$((failures + 1))
+done
 
 run_pass "PR case: RHEL 9 dashboard" \
   check_cpe quay.io/rhoai/odh-dashboard-rhel9:rhoai-3.3 'cpe:/a:redhat:openshift_ai:3.3::el9' 3.3 || failures=$((failures + 1))
