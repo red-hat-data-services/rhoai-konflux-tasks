@@ -107,20 +107,6 @@ spec:
       echo "Expected Cluster: $EXPECTED_CLUSTER"
       echo "Konflux Component Name: $KONFLUX_COMPONENT_NAME"
 
-      # Check if this is a pull request pipeline
-      is_pull_request=false
-      if [[ "$SUMMARY_ANNOTATIONS" =~ '"eventType":"pull_request"' || "$SUMMARY_ANNOTATIONS" =~ '"eventType":"pull_request_labeled"' || "$SUMMARY_ANNOTATIONS" =~ "pull_request-id" ]]; then
-        is_pull_request=true
-        echo "Pull request pipeline detected"
-      fi
-
-      # Fail if required parameters are not provided
-      # rhoai-version is optional for PR pipelines
-      if [[ -z "$RHOAI_VERSION" && "$is_pull_request" == "false" ]]; then
-        echo "ERROR: RHOAI version is required but was not provided"
-        exit 1
-      fi
-
       if [[ -z "$IMAGE_OUTPUT" ]]; then
         echo "ERROR: Image output is required but was not provided"
         exit 1
@@ -318,6 +304,21 @@ spec:
 
         echo "Quay tagging safeguards passed (event=${event_type}, branch=${target_branch}, governing_repo=${governing_slug}, tags=${PUBLICATION_TAGS[*]})"
       }
+
+      # Check if this is a pull request pipeline
+      # Merged push builds can carry a pull_request-id; use the explicit event type.
+      is_pull_request=false
+      if is_pull_request_like_event "$PAC_EVENT_TYPE"; then
+        is_pull_request=true
+        echo "Pull request pipeline detected"
+      fi
+
+      # Fail if required parameters are not provided
+      # rhoai-version is optional for PR pipelines
+      if [[ -z "$RHOAI_VERSION" && "$is_pull_request" == "false" ]]; then
+        echo "ERROR: RHOAI version is required but was not provided"
+        exit 1
+      fi
 
       validate_quay_tagging
 
