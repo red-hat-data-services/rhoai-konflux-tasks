@@ -68,6 +68,17 @@ is_retrigger_on_push() {
   [[ "$1" == "retest-comment" ]] && [[ "${PIPELINERUN_NAME:-}" == *"-on-push-"* ]] && [[ "${PIPELINERUN_NAME:-}" != *"-on-pull-request-"* ]]
 }
 
+# A Tekton context variable is not substituted inside a git-resolved Task
+# script. Bash runs it as a command, PIPELINERUN_NAME stays empty, and a
+# /retest of an on-push release build is classified as a pull request.
+# BUILD_URL is the Konflux log URL; its last path segment is the PipelineRun name.
+resolve_pipelinerun_name() {
+  local url="${BUILD_URL:-}"
+  url="${url%%\?*}"
+  url="${url%/}"
+  PIPELINERUN_NAME="${url##*/}"
+}
+
 normalize_github_repo_url() {
   local url="${1%/}"
   url="${url%.git}"
