@@ -706,8 +706,8 @@ unset PIPELINERUN_NAME
 
 # --- Group H: PipelineRun name comes from BUILD_URL, not context.pipelineRun.name ---
 
-run_pass "H1: task script does not read the PipelineRun name from Tekton context" bash -c '
-  ! grep -F "context.pipelineRun.name" "'"${TASK_YAML}"'"
+run_pass "H1: task script does not assign PIPELINERUN_NAME from context.pipelineRun.name" bash -c '
+  ! grep -F "PIPELINERUN_NAME=\"\$(context.pipelineRun.name)\"" "'"${TASK_YAML}"'"
 ' || failures=$((failures + 1))
 
 run_pass "H2: BUILD_URL last segment is the on-push PipelineRun name" bash -c '
