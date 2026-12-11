@@ -704,6 +704,43 @@ run_pass "G2: pull_request event still PR even with on-push pipeline name set" \
   check_event_classification pull_request true '' || failures=$((failures + 1))
 unset PIPELINERUN_NAME
 
+# --- Group H: PipelineRun name comes from BUILD_URL, not context.pipelineRun.name ---
+
+run_pass "H1: task script does not assign PIPELINERUN_NAME from context.pipelineRun.name" bash -c '
+  ! grep -F "PIPELINERUN_NAME=\"\$(context.pipelineRun.name)\"" "'"${TASK_YAML}"'"
+' || failures=$((failures + 1))
+
+run_pass "H2: BUILD_URL last segment is the on-push PipelineRun name" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  BUILD_URL="https://konflux-ui.apps.stone-prod-p02.hjvn.p1.openshiftapps.com/ns/rhoai-tenant/pipelinerun/odh-pipeline-runtime-minimal-cpu-py312-v3-7-ea-1-on-push-9khsf"
+  resolve_pipelinerun_name
+  [[ "$PIPELINERUN_NAME" == "odh-pipeline-runtime-minimal-cpu-py312-v3-7-ea-1-on-push-9khsf" ]]
+' || failures=$((failures + 1))
+
+run_pass "H3: trailing slash and query string are stripped" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  BUILD_URL="https://example.invalid/ns/rhoai-tenant/pipelinerun/component-on-push-abc123/?foo=1"
+  resolve_pipelinerun_name
+  [[ "$PIPELINERUN_NAME" == "component-on-push-abc123" ]]
+' || failures=$((failures + 1))
+
+run_pass "H4: empty BUILD_URL leaves PIPELINERUN_NAME empty" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  BUILD_URL=""
+  resolve_pipelinerun_name
+  [[ -z "$PIPELINERUN_NAME" ]]
+' || failures=$((failures + 1))
+
+run_pass "H5: retest-comment resolves an on-push release rebuild from BUILD_URL" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.7-ea.1
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/notebooks
+  IMAGE_OUTPUT=quay.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9:rhoai-3.7-ea.1
+  BUILD_URL="https://konflux-ui.apps.example/ns/rhoai-tenant/pipelinerun/odh-pipeline-runtime-minimal-cpu-py312-v3-7-ea-1-on-push-9khsf"
+  resolve_pipelinerun_name
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
 if [[ "$failures" -gt 0 ]]; then
   echo "${failures} test(s) failed"
   exit 1
