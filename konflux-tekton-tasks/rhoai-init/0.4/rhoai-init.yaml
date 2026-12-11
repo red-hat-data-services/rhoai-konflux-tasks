@@ -176,6 +176,13 @@ spec:
         [[ "$1" == "pull_request" || "$1" == "pull_request_labeled" || "$1" == "on-comment" || "$1" == "retest-comment" || "$1" == "test-all-comment" || "$1" == "retest-all-comment" || "$1" == "test-comment" || "$1" == "Merge Request" || "$1" == "MergeRequest" ]]
       }
 
+      # True when a /retrigger comment created an on-push PipelineRun.
+      # PaC sets event-type to retest-comment for both /retest (PR) and /retrigger (push),
+      # but the PipelineRun name contains "-on-push-" only for push pipelines.
+      is_retrigger_on_push() {
+        [[ "$1" == "retest-comment" ]] && [[ "${PIPELINERUN_NAME:-}" == *"-on-push-"* ]] && [[ "${PIPELINERUN_NAME:-}" != *"-on-pull-request-"* ]]
+      }
+
       normalize_github_repo_url() {
         local url="${1%/}"
         url="${url%.git}"
@@ -274,7 +281,7 @@ spec:
         # TEMPORARY PoC exception: centralized builds may publish PR snapshots, never releases.
         # Remove this exception when the rhoai-rhtap/rhoai-builds proof of concept ends.
         local is_builds_pr=false
-        if [[ "$governing_slug" == "rhoai-rhtap/rhoai-builds" ]] && is_pull_request_like_event "$event_type"; then
+        if [[ "$governing_slug" == "rhoai-rhtap/rhoai-builds" ]] && is_pull_request_like_event "$event_type" && ! is_retrigger_on_push "$event_type"; then
           is_builds_pr=true
         fi
 
@@ -284,15 +291,15 @@ spec:
 
         local tag
         for tag in "${PUBLICATION_TAGS[@]}"; do
-          if is_pull_request_like_event "$event_type" && is_release_tag "$tag"; then
+          if is_pull_request_like_event "$event_type" && ! is_retrigger_on_push "$event_type" && is_release_tag "$tag"; then
             fail_validation "pull request builds must not publish release tag '${tag}' (event=${event_type}, branch=${target_branch}, governing_repo=${governing_slug})"
           fi
 
-          if is_push_like_event "$event_type" && [[ "$target_branch" == "main" ]] && is_release_tag "$tag"; then
+          if { is_push_like_event "$event_type" || is_retrigger_on_push "$event_type"; } && [[ "$target_branch" == "main" ]] && is_release_tag "$tag"; then
             fail_validation "main-branch push builds must not publish release tag '${tag}' (branch=${target_branch}, governing_repo=${governing_slug})"
           fi
 
-          if is_push_like_event "$event_type" && is_release_tag "$tag"; then
+          if { is_push_like_event "$event_type" || is_retrigger_on_push "$event_type"; } && is_release_tag "$tag"; then
             if ! is_release_branch "$target_branch"; then
               fail_validation "release tag '${tag}' is only allowed on release branches matching ${RELEASE_BRANCH_REGEX} (branch=${target_branch})"
             fi
@@ -305,12 +312,18 @@ spec:
         echo "Quay tagging safeguards passed (event=${event_type}, branch=${target_branch}, governing_repo=${governing_slug}, tags=${PUBLICATION_TAGS[*]})"
       }
 
+      PIPELINERUN_NAME="$(context.pipelineRun.name)"
+
       # Check if this is a pull request pipeline
       # Merged push builds can carry a pull_request-id; use the explicit event type.
       is_pull_request=false
       if is_pull_request_like_event "$PAC_EVENT_TYPE"; then
-        is_pull_request=true
-        echo "Pull request pipeline detected"
+        if is_retrigger_on_push "$PAC_EVENT_TYPE"; then
+          echo "Retrigger on push pipeline detected — treating as push-like"
+        else
+          is_pull_request=true
+          echo "Pull request pipeline detected"
+        fi
       fi
 
       # Fail if required parameters are not provided

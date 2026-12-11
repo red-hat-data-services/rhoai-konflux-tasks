@@ -61,6 +61,13 @@ is_pull_request_like_event() {
   [[ "$1" == "pull_request" || "$1" == "pull_request_labeled" || "$1" == "on-comment" || "$1" == "retest-comment" || "$1" == "test-all-comment" || "$1" == "retest-all-comment" || "$1" == "test-comment" || "$1" == "Merge Request" || "$1" == "MergeRequest" ]]
 }
 
+# True when a /retrigger comment created an on-push PipelineRun.
+# PaC sets event-type to retest-comment for both /retest (PR) and /retrigger (push),
+# but the PipelineRun name contains "-on-push-" only for push pipelines.
+is_retrigger_on_push() {
+  [[ "$1" == "retest-comment" ]] && [[ "${PIPELINERUN_NAME:-}" == *"-on-push-"* ]] && [[ "${PIPELINERUN_NAME:-}" != *"-on-pull-request-"* ]]
+}
+
 normalize_github_repo_url() {
   local url="${1%/}"
   url="${url%.git}"
@@ -159,7 +166,7 @@ validate_quay_tagging() {
   # TEMPORARY PoC exception: centralized builds may publish PR snapshots, never releases.
   # Remove this exception when the rhoai-rhtap/rhoai-builds proof of concept ends.
   local is_builds_pr=false
-  if [[ "$governing_slug" == "rhoai-rhtap/rhoai-builds" ]] && is_pull_request_like_event "$event_type"; then
+  if [[ "$governing_slug" == "rhoai-rhtap/rhoai-builds" ]] && is_pull_request_like_event "$event_type" && ! is_retrigger_on_push "$event_type"; then
     is_builds_pr=true
   fi
 
@@ -169,15 +176,15 @@ validate_quay_tagging() {
 
   local tag
   for tag in "${PUBLICATION_TAGS[@]}"; do
-    if is_pull_request_like_event "$event_type" && is_release_tag "$tag"; then
+    if is_pull_request_like_event "$event_type" && ! is_retrigger_on_push "$event_type" && is_release_tag "$tag"; then
       fail_validation "pull request builds must not publish release tag '${tag}' (event=${event_type}, branch=${target_branch}, governing_repo=${governing_slug})"
     fi
 
-    if is_push_like_event "$event_type" && [[ "$target_branch" == "main" ]] && is_release_tag "$tag"; then
+    if { is_push_like_event "$event_type" || is_retrigger_on_push "$event_type"; } && [[ "$target_branch" == "main" ]] && is_release_tag "$tag"; then
       fail_validation "main-branch push builds must not publish release tag '${tag}' (branch=${target_branch}, governing_repo=${governing_slug})"
     fi
 
-    if is_push_like_event "$event_type" && is_release_tag "$tag"; then
+    if { is_push_like_event "$event_type" || is_retrigger_on_push "$event_type"; } && is_release_tag "$tag"; then
       if ! is_release_branch "$target_branch"; then
         fail_validation "release tag '${tag}' is only allowed on release branches matching ${RELEASE_BRANCH_REGEX} (branch=${target_branch})"
       fi

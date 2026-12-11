@@ -71,6 +71,7 @@ check_event_classification() {
   local expected_cpe='cpe:/a:redhat:openshift_ai:3.6::el9'
 
   source <(sed -n '/^      is_pull_request_like_event() {$/,/^      }$/p' "$TASK_YAML" | sed 's/^      //')
+  source <(sed -n '/^      is_retrigger_on_push() {$/,/^      }$/p' "$TASK_YAML" | sed 's/^      //')
   source <(sed -n '/^      # Check if this is a pull request pipeline$/,/^      # Fail if required parameters are not provided$/p' "$TASK_YAML" | sed 's/^      //')
 
   [[ "$is_pull_request" == "$expected" ]] || {
@@ -94,6 +95,16 @@ for event in pull_request pull_request_labeled on-comment retest-comment retest-
   run_pass "${event} is a PR without summary metadata" \
     check_event_classification "$event" true '' || failures=$((failures + 1))
 done
+# Retrigger-on-push: retest-comment on an on-push pipeline is treated as push-like
+PIPELINERUN_NAME="component-on-push-abc123"
+run_pass "retest-comment on on-push pipeline classified as non-PR" \
+  check_event_classification retest-comment false '' || failures=$((failures + 1))
+unset PIPELINERUN_NAME
+# Retrigger-on-pull-request: retest-comment on an on-pull-request pipeline stays PR-like
+PIPELINERUN_NAME="component-on-pull-request-abc123"
+run_pass "retest-comment on on-pull-request pipeline classified as PR" \
+  check_event_classification retest-comment true '' || failures=$((failures + 1))
+unset PIPELINERUN_NAME
 
 run_pass "PR case: RHEL 9 dashboard" \
   check_cpe quay.io/rhoai/odh-dashboard-rhel9:rhoai-3.3 'cpe:/a:redhat:openshift_ai:3.3::el9' 3.3 || failures=$((failures + 1))
@@ -441,6 +452,257 @@ for branch in rhoai-2.25. rhoai-2.25.x rhoai-2.25.13.1 rhoai-2.25.13-extra prefi
   run_fail "invalid release branch ${branch}" is_release_branch "$branch" || failures=$((failures + 1))
   run_fail "invalid release tag ${branch}" is_release_tag "$branch" || failures=$((failures + 1))
 done
+
+# Retrigger-on-push: retest-comment with an on-push pipeline name passes release tag validation
+run_pass "retest-comment retrigger on push allows release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-push-abc123"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# Retrigger-on-pull-request: retest-comment with an on-pull-request pipeline name blocks release tags
+run_fail "retest-comment retrigger on pull-request blocks release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-pull-request-abc123"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# Retrigger-on-push: retest-comment without PIPELINERUN_NAME blocks release tags (safe default)
+run_fail "retest-comment without pipeline name blocks release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# False positive: component name contains -on-push- but pipeline is on-pull-request
+run_fail "component name with on-push in PR pipeline blocks release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-push-demo-on-pull-request-xyz12"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# Retrigger-on-push from main branch must be blocked
+run_fail "retrigger on push from main blocks release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=main
+  PIPELINERUN_NAME="component-on-push-abc123"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# Retrigger-on-push with mismatched branch/tag must be blocked
+run_fail "retrigger on push with mismatched tag blocks release" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-push-abc123"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.5
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# === Impact Analysis Tests: Comprehensive scenario coverage ===
+
+# --- Group A: Push event behavior — verify UNCHANGED ---
+run_pass "A1: push + release branch + matching release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=push TARGET_BRANCH=rhoai-3.6
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_fail "A2: push + main + release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=push TARGET_BRANCH=main
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_pass "A3: push + release branch + non-release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=push TARGET_BRANCH=rhoai-3.6
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:snapshot-abc123
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# --- Group B: PR event behavior — verify UNCHANGED ---
+run_fail "B1: pull_request + release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=pull_request TARGET_BRANCH=rhoai-3.6
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_pass "B2: pull_request + non-release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=pull_request TARGET_BRANCH=main
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:on-pr-456
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_fail "B3: on-comment + release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=on-comment TARGET_BRANCH=rhoai-3.6
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_fail "B4: retest-all-comment + release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-all-comment TARGET_BRANCH=rhoai-3.6
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# --- Group C: Retrigger-on-push — new behavior (the core change) ---
+run_pass "C1: retest-comment + on-push pipeline + release branch + matching tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-push-abc123"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_pass "C2: retest-comment + on-push pipeline + release branch + non-release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-push-abc123"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:snapshot-def456
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_fail "C3: retest-comment + on-push pipeline + main + release tag (main-branch block)" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=main
+  PIPELINERUN_NAME="component-on-push-abc123"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_fail "C4: retest-comment + on-push pipeline + mismatched branch/tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-push-abc123"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.5
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# --- Group D: PR retest — verify UNCHANGED (not affected by our change) ---
+run_fail "D1: retest-comment + on-pull-request pipeline + release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-pull-request-abc123"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_fail "D2: retest-comment + no PIPELINERUN_NAME + release tag (safe default)" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  unset PIPELINERUN_NAME
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_fail "D3: retest-comment + empty PIPELINERUN_NAME + release tag (safe default)" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME=""
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# --- Group E: False positive protection ---
+run_fail "E1: on-push in component name but on-pull-request pipeline blocks release" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-push-demo-on-pull-request-xyz12"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_pass "E2: double on-push in pipeline name still treated as push-like" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-push-on-push-abc12"
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# --- Group F: rhoai-builds exception behavior ---
+
+# F1: retrigger-on-push for rhoai-builds — exception does NOT apply (is_retrigger_on_push
+# overrides is_pull_request_like_event, so is_builds_pr stays false and namespace guard blocks)
+run_fail "F1: rhoai-builds retrigger-on-push not exempted (push-like, exception inapplicable)" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-push-abc123"
+  GOVERNING_REPO_URL=https://github.com/rhoai-rhtap/rhoai-builds
+  IMAGE_OUTPUT=quay.io/rhoai/odh-kuberay-operator-controller-rhel9:on-p01-pr-1
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# F2: rhoai-builds + retest-comment + on-pull-request = genuine PR retest, exception applies
+run_pass "F2: rhoai-builds retest on-pull-request is genuine PR (exception applies)" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PIPELINERUN_NAME="component-on-pull-request-abc123"
+  GOVERNING_REPO_URL=https://github.com/rhoai-rhtap/rhoai-builds
+  IMAGE_OUTPUT=quay.io/rhoai/odh-kuberay-operator-controller-rhel9:on-p01-pr-1
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# F3: rhoai-builds + pull_request = normal PR, exception applies (unchanged behavior)
+run_pass "F3: rhoai-builds normal pull_request still exempted (unchanged)" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE=pull_request TARGET_BRANCH=rhoai-3.6
+  GOVERNING_REPO_URL=https://github.com/rhoai-rhtap/rhoai-builds
+  IMAGE_OUTPUT=quay.io/rhoai/odh-kuberay-operator-controller-rhel9:on-p01-pr-1
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+# --- Group G: Event classification — retrigger only triggers for retest-comment ---
+
+# G1: push event with PIPELINERUN_NAME containing -on-push- still classified as non-PR
+# (is_retrigger_on_push only fires for retest-comment, so push stays push — no double-override)
+PIPELINERUN_NAME="component-on-push-abc123"
+run_pass "G1: push event still non-PR even with on-push pipeline name set" \
+  check_event_classification push false '' || failures=$((failures + 1))
+unset PIPELINERUN_NAME
+
+# G2: pull_request event with PIPELINERUN_NAME containing -on-push- still classified as PR
+# (is_retrigger_on_push only fires for retest-comment, so pull_request stays PR-like)
+PIPELINERUN_NAME="component-on-push-abc123"
+run_pass "G2: pull_request event still PR even with on-push pipeline name set" \
+  check_event_classification pull_request true '' || failures=$((failures + 1))
+unset PIPELINERUN_NAME
 
 if [[ "$failures" -gt 0 ]]; then
   echo "${failures} test(s) failed"
