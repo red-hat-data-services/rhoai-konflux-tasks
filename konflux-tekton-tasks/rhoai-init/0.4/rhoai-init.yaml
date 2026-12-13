@@ -312,7 +312,12 @@ spec:
         echo "Quay tagging safeguards passed (event=${event_type}, branch=${target_branch}, governing_repo=${governing_slug}, tags=${PUBLICATION_TAGS[*]})"
       }
 
-      PIPELINERUN_NAME="$(context.pipelineRun.name)"
+      # Extract PipelineRun name from BUILD_URL (the PaC log-url annotation).
+      # This reuses the same approach as the existing pipelinerun_name variable
+      # below, but is evaluated before validate_quay_tagging needs it.
+      # $(context.pipelineRun.name) cannot be used because it is a Pipeline-level
+      # Tekton variable not resolved in Task step scripts.
+      PIPELINERUN_NAME=$(echo "$BUILD_URL" | sed 's|http.*/||')
 
       # Check if this is a pull request pipeline
       # Merged push builds can carry a pull_request-id; use the explicit event type.
