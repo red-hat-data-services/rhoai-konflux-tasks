@@ -10,10 +10,17 @@ spec:
     Every scan task records its verdict in a TEST_OUTPUT result but then exits 0
     regardless of what it found, so a build with critical findings still succeeds
     and still nudges its downstream components. This task re-reads those verdicts
-    and reports on them.
+    and reports on them, and can fail the pipeline when "blocking" is "true".
 
-    REPORT MODE: findings are logged loudly but the task still exits 0, so nudging
-    is not blocked yet. See the "TODO: Flip to block mode" block in the script.
+    Gating violations (deprecated-base-image-check, rpms-signature-scan,
+    sast-unicode-check, clair-scan, clamav-scan) fail the task in blocking mode.
+    sast-shell-check and sast-snyk-check findings are advisory only: they are
+    known/accepted findings managed outside this gate, so they are logged loudly
+    but never fail the build. coverity-availability-check stays advisory because
+    sast-coverity-check is disabled in the pipelines that call this task.
+
+    blocking=false (default) keeps report-only behaviour; pipelines opt in to
+    gating by setting blocking=true.
   params:
   - name: deprecated-base-image-check-test-output
     type: string
@@ -39,6 +46,10 @@ spec:
   - name: clamav-scan-test-output
     type: array
     default: []
+  - name: blocking
+    type: string
+    default: "false"
+    description: When "true", fail the task (and the PipelineRun) on gating scan violations. When "false", report only.
   steps:
   - name: evaluate-scan-results
     image: quay.io/rhoai-konflux/alpine:latest
@@ -55,6 +66,8 @@ spec:
       value: $(params.sast-unicode-check-test-output)
     - name: COVERITY_AVAILABILITY_CHECK_TEST_OUTPUT
       value: $(params.coverity-availability-check-test-output)
+    - name: BLOCKING
+      value: $(params.blocking)
     # Array params cannot be interpolated into a string, so the matrixed results
     # are forwarded as positional arguments: <task-name> <json>... <separator>
     args:
@@ -86,12 +99,17 @@ spec:
       advisory_violations=0
       unevaluated=0
 
-      # coverity-availability-check only reports whether a Coverity licence and pull
-      # token are present. sast-coverity-check is disabled in this pipeline, so its
-      # availability check is informational and must never gate the build.
+      # Advisory tasks log their findings loudly but never gate the build:
+      # - coverity-availability-check only reports whether a Coverity licence and
+      #   pull token are present. sast-coverity-check is disabled in this pipeline,
+      #   so its availability check is informational and must never gate the build.
+      # - sast-shell-check and sast-snyk-check findings are known/accepted and
+      #   managed outside this gate, so they stay warn-only by team decision.
       is_advisory() {
         case "$1" in
           coverity-availability-check*) return 0 ;;
+          sast-shell-check*) return 0 ;;
+          sast-snyk-check*) return 0 ;;
           *) return 1 ;;
         esac
       }
@@ -169,7 +187,11 @@ spec:
 
       echo "============================================================================"
       echo " pipeline-success-indicator - scan and compliance result evaluation"
-      echo " mode: REPORT ONLY (violations are logged, the task still succeeds)"
+      if [ "${BLOCKING}" = "true" ]; then
+        echo " mode: BLOCKING (gating violations fail this task and the pipeline)"
+      else
+        echo " mode: REPORT ONLY (violations are logged, the task still succeeds)"
+      fi
       echo "============================================================================"
       echo ""
       echo "--- Scan results ---"
@@ -212,6 +234,11 @@ spec:
 
       if [ "${gating_violations}" -gt 0 ]; then
         echo "RESULT: ${gating_violations} gating scan violation(s) detected."
+        if [ "${BLOCKING}" = "true" ]; then
+          echo "Failing the pipeline: ${gating_violations} gating scan violation(s)."
+          echo "Downstream nudging is blocked for this build."
+          exit 1
+        fi
         echo "        Running in REPORT MODE, so the pipeline is NOT being failed."
         echo "        Downstream nudging will still happen for this build."
       else
@@ -225,25 +252,4 @@ spec:
         echo "        Treated as inconclusive - they neither pass nor fail the gate."
       fi
 
-      # --------------------------------------------------------------------------
-      # TODO: Flip to block mode.
-      #
-      # This task currently always exits 0 so that teams have time to burn down the
-      # existing scan findings. Once the findings are addressed, make this a real
-      # gate by replacing the "exit 0" below with:
-      #
-      #   if [ "${gating_violations}" -gt 0 ]; then
-      #     echo "Failing the pipeline: ${gating_violations} gating scan violation(s)."
-      #     exit 1
-      #   fi
-      #   exit 0
-      #
-      # Also update the "mode: REPORT ONLY" banner above. Failing this task makes the
-      # PipelineRun fail, which stops Konflux from nudging downstream components and
-      # triggers the send-slack-notification finally task.
-      #
-      # Consider flipping in stages (for example clair-scan and rpms-signature-scan
-      # first, then the sast-* tasks) by tracking per-task violation counters instead
-      # of the single gating_violations counter.
-      # --------------------------------------------------------------------------
       exit 0
