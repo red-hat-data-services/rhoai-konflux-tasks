@@ -119,6 +119,8 @@ spec:
 
       readonly RELEASE_TAG_REGEX='^rhoai-[0-9]+\.[0-9]+(\.[0-9]+)?(-ea\.[0-9]+)?$'
       readonly RELEASE_BRANCH_REGEX='^rhoai-[0-9]+\.[0-9]+(\.[0-9]+)?(-ea\.[0-9]+)?$'
+      # Release/RC git tag refs pushed by release automation, e.g. refs/tags/v3.5.7-rc.1+b.1
+      readonly RC_TAG_REF_REGEX='^refs/tags/v[0-9]+\.[0-9]+(\.[0-9]+|\.EA[0-9]+)?(-rc\.[0-9]+)?(\+b\.[0-9]+)?$'
       readonly RHDS_GITHUB_ORG='red-hat-data-services'
 
       fail_validation() {
@@ -137,6 +139,54 @@ spec:
 
       is_release_branch() {
         [[ "$1" =~ $RELEASE_BRANCH_REGEX ]]
+      }
+
+      # True when the PaC target is a release/RC git tag ref (refs/tags/vX.Y[.Z|.EAZ]
+      # [-rc.N][+b.N]) rather than a branch. Release automation pushes these tags to
+      # trigger RC/nightly builds (e.g. v3.5.7-rc.1+b.1 for the 3.5.7 RC).
+      is_rc_tag_ref() {
+        [[ "$1" =~ $RC_TAG_REF_REGEX ]]
+      }
+
+      # True when a release tag matches the release stream of an RC tag ref
+      # (rhoai-X.Y on vX.Y.Z, matching EA suffix; exact version for patch tags),
+      # mirroring release_tag_matches_branch for tag-triggered builds.
+      release_tag_matches_rc_ref() {
+        local tag="$1"
+        local ref="$2"
+
+        if ! is_rc_tag_ref "$ref"; then
+          return 1
+        fi
+
+        # Parse the ref version: vX.Y[.Z|.EAZ][-rc.N][+b.N]
+        local ref_minor="" ref_patch="" ref_ea_num=""
+        if [[ "$ref" =~ ^refs/tags/v([0-9]+)\.([0-9]+)(\.([0-9]+)|\.EA([0-9]+))? ]]; then
+          ref_minor="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+          ref_patch="${BASH_REMATCH[4]}"
+          ref_ea_num="${BASH_REMATCH[5]}"
+        else
+          return 1
+        fi
+        local ref_ea=""
+        [[ -n "$ref_ea_num" ]] && ref_ea="-ea.${ref_ea_num}"
+
+        # Minor-stream tag rhoai-X.Y[-ea.N]: same major.minor and EA suffix;
+        # the z patch component is ignored (rhoai-X.Y from vX.Y.Z).
+        if [[ "$tag" =~ ^rhoai-([0-9]+\.[0-9]+)(-ea\.[0-9]+)?$ ]]; then
+          local tag_minor="${BASH_REMATCH[1]}" tag_ea="${BASH_REMATCH[2]}"
+          [[ "$tag_minor" == "$ref_minor" && "$tag_ea" == "$ref_ea" ]] && return 0
+          return 1
+        fi
+
+        # Patch tag rhoai-X.Y.Z[-ea.N]: require the exact same ref version.
+        if [[ "$tag" =~ ^rhoai-([0-9]+\.[0-9]+)\.([0-9]+)(-ea\.[0-9]+)?$ ]]; then
+          local tag_minor="${BASH_REMATCH[1]}" tag_patch="${BASH_REMATCH[2]}" tag_ea="${BASH_REMATCH[3]}"
+          [[ "$tag_minor" == "$ref_minor" && "$tag_patch" == "$ref_patch" && "$tag_ea" == "$ref_ea" ]] && return 0
+          return 1
+        fi
+
+        return 1
       }
 
       # True when tag equals branch, or z-stream publishes minor tag rhoai-X.Y[-ea.N]
@@ -300,11 +350,16 @@ spec:
           fi
 
           if { is_push_like_event "$event_type" || is_retrigger_on_push "$event_type"; } && is_release_tag "$tag"; then
-            if ! is_release_branch "$target_branch"; then
-              fail_validation "release tag '${tag}' is only allowed on release branches matching ${RELEASE_BRANCH_REGEX} (branch=${target_branch})"
-            fi
-            if ! release_tag_matches_branch "$tag" "$target_branch"; then
-              fail_validation "release tag '${tag}' must match release branch '${target_branch}' or its minor stream (rhoai-X.Y on rhoai-X.Y.Z) (governing_repo=${governing_slug})"
+            if is_release_branch "$target_branch"; then
+              if ! release_tag_matches_branch "$tag" "$target_branch"; then
+                fail_validation "release tag '${tag}' must match release branch '${target_branch}' or its minor stream (rhoai-X.Y on rhoai-X.Y.Z) (governing_repo=${governing_slug})"
+              fi
+            elif is_rc_tag_ref "$target_branch"; then
+              if ! release_tag_matches_rc_ref "$tag" "$target_branch"; then
+                fail_validation "release tag '${tag}' must match the release stream of tag ref '${target_branch}' (rhoai-X.Y on vX.Y.Z, matching EA suffix; exact version for patch tags) (governing_repo=${governing_slug})"
+              fi
+            else
+              fail_validation "release tag '${tag}' is only allowed on release branches matching ${RELEASE_BRANCH_REGEX} or release tag refs matching ${RC_TAG_REF_REGEX} (branch=${target_branch})"
             fi
           fi
         done
