@@ -301,6 +301,79 @@ run_fail "main push EA release tag" bash -c '
   validate_quay_tagging
 ' || failures=$((failures + 1))
 
+run_pass "RHDS RC tag push publishes stream tag (fbc-fragment nightly)" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE="Tag Push" TARGET_BRANCH=refs/tags/v3.5.7-rc.1+b.1
+  GOVERNING_REPO_URL=https://gitlab.cee.redhat.com/rhoai/private/RHOAI-Build-Config
+  IMAGE_OUTPUT=quay.io/rhoai-private/rhoai-fbc-fragment:rhoai-3.5
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_pass "RC tag push additional tags alongside stream tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE="Tag Push" TARGET_BRANCH=refs/tags/v3.5.7-rc.1+b.1
+  GOVERNING_REPO_URL=https://gitlab.cee.redhat.com/rhoai/private/RHOAI-Build-Config
+  IMAGE_OUTPUT=quay.io/rhoai-private/rhoai-fbc-fragment:rhoai-3.5
+  ADDITIONAL_TAGS="rhoai-3.5-abc12345 latest-rc"
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_pass "final version tag push publishes stream tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE="Tag Push" TARGET_BRANCH=refs/tags/v3.5.7
+  GOVERNING_REPO_URL=https://gitlab.cee.redhat.com/rhoai/private/RHOAI-Build-Config
+  IMAGE_OUTPUT=quay.io/rhoai-private/rhoai-fbc-fragment:rhoai-3.5
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_pass "RC tag push publishes patch tag of exact version" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE="Tag Push" TARGET_BRANCH=refs/tags/v3.5.7-rc.1+b.1
+  GOVERNING_REPO_URL=https://gitlab.cee.redhat.com/rhoai/private/RHOAI-Build-Config
+  IMAGE_OUTPUT=quay.io/rhoai-private/rhoai-fbc-fragment:rhoai-3.5.7
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_pass "RC EA tag push publishes EA stream tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE="Tag Push" TARGET_BRANCH=refs/tags/v3.4.EA1-rc.1+b.1
+  GOVERNING_REPO_URL=https://gitlab.cee.redhat.com/rhoai/private/RHOAI-Build-Config
+  IMAGE_OUTPUT=quay.io/rhoai-private/rhoai-fbc-fragment:rhoai-3.4-ea.1
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_fail "RC tag push mismatched stream" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE="Tag Push" TARGET_BRANCH=refs/tags/v3.6.0-rc.1+b.1
+  GOVERNING_REPO_URL=https://gitlab.cee.redhat.com/rhoai/private/RHOAI-Build-Config
+  IMAGE_OUTPUT=quay.io/rhoai-private/rhoai-fbc-fragment:rhoai-3.5
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_fail "RC tag push patch mismatch" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE="Tag Push" TARGET_BRANCH=refs/tags/v3.5.6-rc.1+b.1
+  GOVERNING_REPO_URL=https://gitlab.cee.redhat.com/rhoai/private/RHOAI-Build-Config
+  IMAGE_OUTPUT=quay.io/rhoai-private/rhoai-fbc-fragment:rhoai-3.5.7
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_fail "RC EA tag push GA stream tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE="Tag Push" TARGET_BRANCH=refs/tags/v3.4.EA1-rc.1+b.1
+  GOVERNING_REPO_URL=https://gitlab.cee.redhat.com/rhoai/private/RHOAI-Build-Config
+  IMAGE_OUTPUT=quay.io/rhoai-private/rhoai-fbc-fragment:rhoai-3.4
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
+run_fail "arbitrary tag ref with release tag" bash -c '
+  source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
+  PAC_EVENT_TYPE="Tag Push" TARGET_BRANCH=refs/tags/nightly-20261216
+  GOVERNING_REPO_URL=https://gitlab.cee.redhat.com/rhoai/private/RHOAI-Build-Config
+  IMAGE_OUTPUT=quay.io/rhoai-private/rhoai-fbc-fragment:rhoai-3.5
+  validate_quay_tagging
+' || failures=$((failures + 1))
+
 run_pass "fork PR targeting RHDS" bash -c '
   source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
   PAC_EVENT_TYPE=pull_request TARGET_BRANCH=main
