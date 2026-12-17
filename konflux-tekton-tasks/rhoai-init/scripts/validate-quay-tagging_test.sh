@@ -46,6 +46,28 @@ base_rhds_release_push() {
 
 failures=0
 
+commit_comment_push_release() {
+  PAC_EVENT_TYPE=test-comment
+  PIPELINERUN_NAME=component-on-push-abc123
+  PAC_SOURCE_BRANCH=rhoai-3.7-ea.1
+  PAC_TARGET_BRANCH=rhoai-3.7-ea.1
+  TARGET_BRANCH=rhoai-3.7-ea.1
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/notebooks
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.7-ea.1
+  validate_quay_tagging
+}
+
+pr_comment_release() {
+  PAC_EVENT_TYPE=test-comment
+  PIPELINERUN_NAME=component-on-pull-request-abc123
+  PAC_SOURCE_BRANCH=feature
+  PAC_TARGET_BRANCH=main
+  TARGET_BRANCH=main
+  GOVERNING_REPO_URL=https://github.com/red-hat-data-services/notebooks
+  IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.7-ea.1
+  validate_quay_tagging
+}
+
 # Exercise the CPE logic embedded in the Tekton task with its own image parser.
 check_cpe() {
   local image_output="$1"
@@ -95,16 +117,29 @@ for event in pull_request pull_request_labeled on-comment retest-comment retest-
   run_pass "${event} is a PR without summary metadata" \
     check_event_classification "$event" true '' || failures=$((failures + 1))
 done
-# Retrigger-on-push: retest-comment on an on-push pipeline is treated as push-like
-PIPELINERUN_NAME="component-on-push-abc123"
-run_pass "retest-comment on on-push pipeline classified as non-PR" \
-  check_event_classification retest-comment false '' || failures=$((failures + 1))
-unset PIPELINERUN_NAME
-# Retrigger-on-pull-request: retest-comment on an on-pull-request pipeline stays PR-like
+# Commit-comment GitOps commands on an on-push pipeline are push-like.
+for event in test-comment test-all-comment retest-comment retest-all-comment cancel-comment cancel-all-comment on-comment; do
+  PIPELINERUN_NAME="component-on-push-abc123"
+  PAC_SOURCE_BRANCH=rhoai-3.7-ea.1
+  PAC_TARGET_BRANCH=refs/heads/rhoai-3.7-ea.1
+  run_pass "${event} on matching on-push pipeline classified as non-PR" \
+    check_event_classification "${event}" false '' || failures=$((failures + 1))
+done
+unset PIPELINERUN_NAME PAC_SOURCE_BRANCH PAC_TARGET_BRANCH
+# A PR comment remains PR-like even if it uses the same PaC event name.
 PIPELINERUN_NAME="component-on-pull-request-abc123"
+PAC_SOURCE_BRANCH=feature
+PAC_TARGET_BRANCH=main
+run_pass "test-comment on on-pull-request pipeline classified as PR" \
+  check_event_classification test-comment true '' || failures=$((failures + 1))
+unset PIPELINERUN_NAME PAC_SOURCE_BRANCH PAC_TARGET_BRANCH
+# Matching branches alone cannot override a non-push PipelineRun name.
+PIPELINERUN_NAME="component-on-pull-request-abc123"
+PAC_SOURCE_BRANCH=main
+PAC_TARGET_BRANCH=refs/heads/main
 run_pass "retest-comment on on-pull-request pipeline classified as PR" \
   check_event_classification retest-comment true '' || failures=$((failures + 1))
-unset PIPELINERUN_NAME
+unset PIPELINERUN_NAME PAC_SOURCE_BRANCH PAC_TARGET_BRANCH
 
 run_pass "PR case: RHEL 9 dashboard" \
   check_cpe quay.io/rhoai/odh-dashboard-rhel9:rhoai-3.3 'cpe:/a:redhat:openshift_ai:3.3::el9' 3.3 || failures=$((failures + 1))
@@ -155,6 +190,10 @@ run_pass "CPE accepts a hyphen-delimited RHEL marker within the image name" \
   check_cpe quay.io/rhoai/some-image-rhel9-debug:build 'cpe:/a:redhat:openshift_ai:3.6::el9' || failures=$((failures + 1))
 run_fail "CPE rejects a RHEL marker without a trailing delimiter" \
   check_cpe quay.io/rhoai/some-image-rhel9debug:build 'cpe:/a:redhat:openshift_ai:3.6::el9' || failures=$((failures + 1))
+
+run_pass "RHDS commit-comment test on-push release tag" commit_comment_push_release || failures=$((failures + 1))
+
+run_fail "RHDS PR test comment release tag" pr_comment_release || failures=$((failures + 1))
 
 run_pass "RHDS PR on-pr tag" base_rhds_pr validate_quay_tagging || failures=$((failures + 1))
 
@@ -529,7 +568,7 @@ done
 # Retrigger-on-push: retest-comment with an on-push pipeline name passes release tag validation
 run_pass "retest-comment retrigger on push allows release tag" bash -c '
   source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
-  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6 PAC_SOURCE_BRANCH=rhoai-3.6 PAC_TARGET_BRANCH=rhoai-3.6
   PIPELINERUN_NAME="component-on-push-abc123"
   GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
   IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
@@ -568,7 +607,7 @@ run_fail "component name with on-push in PR pipeline blocks release tag" bash -c
 # Retrigger-on-push from main branch must be blocked
 run_fail "retrigger on push from main blocks release tag" bash -c '
   source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
-  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=main
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=main PAC_SOURCE_BRANCH=main PAC_TARGET_BRANCH=main
   PIPELINERUN_NAME="component-on-push-abc123"
   GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
   IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
@@ -578,7 +617,7 @@ run_fail "retrigger on push from main blocks release tag" bash -c '
 # Retrigger-on-push with mismatched branch/tag must be blocked
 run_fail "retrigger on push with mismatched tag blocks release" bash -c '
   source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
-  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6 PAC_SOURCE_BRANCH=rhoai-3.6 PAC_TARGET_BRANCH=rhoai-3.6
   PIPELINERUN_NAME="component-on-push-abc123"
   GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
   IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.5
@@ -648,7 +687,7 @@ run_fail "B4: retest-all-comment + release tag" bash -c '
 # --- Group C: Retrigger-on-push — new behavior (the core change) ---
 run_pass "C1: retest-comment + on-push pipeline + release branch + matching tag" bash -c '
   source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
-  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6 PAC_SOURCE_BRANCH=rhoai-3.6 PAC_TARGET_BRANCH=rhoai-3.6
   PIPELINERUN_NAME="component-on-push-abc123"
   GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
   IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
@@ -657,7 +696,7 @@ run_pass "C1: retest-comment + on-push pipeline + release branch + matching tag"
 
 run_pass "C2: retest-comment + on-push pipeline + release branch + non-release tag" bash -c '
   source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
-  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6 PAC_SOURCE_BRANCH=rhoai-3.6 PAC_TARGET_BRANCH=rhoai-3.6
   PIPELINERUN_NAME="component-on-push-abc123"
   GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
   IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:snapshot-def456
@@ -666,7 +705,7 @@ run_pass "C2: retest-comment + on-push pipeline + release branch + non-release t
 
 run_fail "C3: retest-comment + on-push pipeline + main + release tag (main-branch block)" bash -c '
   source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
-  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=main
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=main PAC_SOURCE_BRANCH=main PAC_TARGET_BRANCH=main
   PIPELINERUN_NAME="component-on-push-abc123"
   GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
   IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
@@ -675,7 +714,7 @@ run_fail "C3: retest-comment + on-push pipeline + main + release tag (main-branc
 
 run_fail "C4: retest-comment + on-push pipeline + mismatched branch/tag" bash -c '
   source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
-  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6 PAC_SOURCE_BRANCH=rhoai-3.6 PAC_TARGET_BRANCH=rhoai-3.6
   PIPELINERUN_NAME="component-on-push-abc123"
   GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
   IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.5
@@ -722,7 +761,7 @@ run_fail "E1: on-push in component name but on-pull-request pipeline blocks rele
 
 run_pass "E2: double on-push in pipeline name still treated as push-like" bash -c '
   source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
-  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6 PAC_SOURCE_BRANCH=rhoai-3.6 PAC_TARGET_BRANCH=rhoai-3.6
   PIPELINERUN_NAME="component-on-push-on-push-abc12"
   GOVERNING_REPO_URL=https://github.com/red-hat-data-services/kserve
   IMAGE_OUTPUT=quay.io/rhoai/some-image-rhel9:rhoai-3.6
@@ -735,7 +774,7 @@ run_pass "E2: double on-push in pipeline name still treated as push-like" bash -
 # overrides is_pull_request_like_event, so is_builds_pr stays false and namespace guard blocks)
 run_fail "F1: rhoai-builds retrigger-on-push not exempted (push-like, exception inapplicable)" bash -c '
   source "'"${SCRIPT_DIR}"'/validate-quay-tagging.sh"
-  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6
+  PAC_EVENT_TYPE=retest-comment TARGET_BRANCH=rhoai-3.6 PAC_SOURCE_BRANCH=rhoai-3.6 PAC_TARGET_BRANCH=rhoai-3.6
   PIPELINERUN_NAME="component-on-push-abc123"
   GOVERNING_REPO_URL=https://github.com/rhoai-rhtap/rhoai-builds
   IMAGE_OUTPUT=quay.io/rhoai/odh-kuberay-operator-controller-rhel9:on-p01-pr-1
@@ -761,17 +800,17 @@ run_pass "F3: rhoai-builds normal pull_request still exempted (unchanged)" bash 
   validate_quay_tagging
 ' || failures=$((failures + 1))
 
-# --- Group G: Event classification — retrigger only triggers for retest-comment ---
+# --- Group G: Event classification — only commit-comment GitOps events can override PR-like classification ---
 
 # G1: push event with PIPELINERUN_NAME containing -on-push- still classified as non-PR
-# (is_retrigger_on_push only fires for retest-comment, so push stays push — no double-override)
+# (native push events remain push-like without the comment override)
 PIPELINERUN_NAME="component-on-push-abc123"
 run_pass "G1: push event still non-PR even with on-push pipeline name set" \
   check_event_classification push false '' || failures=$((failures + 1))
 unset PIPELINERUN_NAME
 
 # G2: pull_request event with PIPELINERUN_NAME containing -on-push- still classified as PR
-# (is_retrigger_on_push only fires for retest-comment, so pull_request stays PR-like)
+# (native pull_request events remain PR-like)
 PIPELINERUN_NAME="component-on-push-abc123"
 run_pass "G2: pull_request event still PR even with on-push pipeline name set" \
   check_event_classification pull_request true '' || failures=$((failures + 1))
