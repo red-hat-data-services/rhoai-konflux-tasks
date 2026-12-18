@@ -114,7 +114,8 @@ is_pull_request_like_event() {
 # True when a commit-comment GitOps command created an on-push PipelineRun.
 # PaC uses the same comment event types for commit comments and PR comments;
 # matching source/target branches distinguish commit comments from PR comments.
-# The PipelineRun name is an additional guard against misclassifying a PR run.
+# original-prname is the stable template name; the generated PipelineRun name
+# may append a suffix directly to "-on-push" (for example, "-on-pushxv4hz").
 is_retrigger_on_push() {
   case "$1" in
     test-comment|test-all-comment|retest-comment|retest-all-comment|cancel-comment|cancel-all-comment|on-comment) ;;
@@ -122,7 +123,16 @@ is_retrigger_on_push() {
   esac
   [[ -n "${PAC_SOURCE_BRANCH:-}" && -n "${PAC_TARGET_BRANCH:-}" ]] || return 1
   [[ "${PAC_SOURCE_BRANCH#refs/heads/}" == "${PAC_TARGET_BRANCH#refs/heads/}" ]] || return 1
-  [[ "${PIPELINERUN_NAME:-}" == *"-on-push-"* ]] && [[ "${PIPELINERUN_NAME:-}" != *"-on-pull-request-"* ]]
+  local pipeline_name="${PAC_ORIGINAL_PRNAME:-${PIPELINERUN_NAME:-}}"
+  [[ -n "$pipeline_name" ]] || return 1
+  if [[ -n "${PAC_ORIGINAL_PRNAME:-}" ]]; then
+    [[ "$pipeline_name" == *"-on-push" ]] || return 1
+  else
+    # Older PipelineRuns may not expose original-prname. Keep a safe
+    # compatibility fallback for PaC's generated -on-push<suffix> name.
+    [[ "$pipeline_name" == *"-on-push"* ]] || return 1
+  fi
+  [[ "$pipeline_name" != *"-on-pull-request"* ]]
 }
 
 normalize_github_repo_url() {
