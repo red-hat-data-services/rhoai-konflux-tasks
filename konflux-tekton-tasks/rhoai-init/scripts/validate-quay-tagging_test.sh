@@ -48,7 +48,8 @@ failures=0
 
 commit_comment_push_release() {
   PAC_EVENT_TYPE=test-comment
-  PIPELINERUN_NAME=component-on-push-abc123
+  PIPELINERUN_NAME=component-on-pushxv4hz
+  PAC_ORIGINAL_PRNAME=component-on-push
   PAC_SOURCE_BRANCH=rhoai-3.7-ea.1
   PAC_TARGET_BRANCH=rhoai-3.7-ea.1
   TARGET_BRANCH=rhoai-3.7-ea.1
@@ -59,7 +60,8 @@ commit_comment_push_release() {
 
 pr_comment_release() {
   PAC_EVENT_TYPE=test-comment
-  PIPELINERUN_NAME=component-on-pull-request-abc123
+  PIPELINERUN_NAME=component-on-pull-requestabc123
+  PAC_ORIGINAL_PRNAME=component-on-pull-request
   PAC_SOURCE_BRANCH=feature
   PAC_TARGET_BRANCH=main
   TARGET_BRANCH=main
@@ -119,27 +121,28 @@ for event in pull_request pull_request_labeled on-comment retest-comment retest-
 done
 # Commit-comment GitOps commands on an on-push pipeline are push-like.
 for event in test-comment test-all-comment retest-comment retest-all-comment cancel-comment cancel-all-comment on-comment; do
-  PIPELINERUN_NAME="component-on-push-abc123"
+  PIPELINERUN_NAME="component-on-pushxv4hz"
+  PAC_ORIGINAL_PRNAME="component-on-push"
   PAC_SOURCE_BRANCH=rhoai-3.7-ea.1
   PAC_TARGET_BRANCH=refs/heads/rhoai-3.7-ea.1
   run_pass "${event} on matching on-push pipeline classified as non-PR" \
     check_event_classification "${event}" false '' || failures=$((failures + 1))
 done
-unset PIPELINERUN_NAME PAC_SOURCE_BRANCH PAC_TARGET_BRANCH
+unset PIPELINERUN_NAME PAC_ORIGINAL_PRNAME PAC_SOURCE_BRANCH PAC_TARGET_BRANCH
 # A PR comment remains PR-like even if it uses the same PaC event name.
 PIPELINERUN_NAME="component-on-pull-request-abc123"
 PAC_SOURCE_BRANCH=feature
 PAC_TARGET_BRANCH=main
 run_pass "test-comment on on-pull-request pipeline classified as PR" \
   check_event_classification test-comment true '' || failures=$((failures + 1))
-unset PIPELINERUN_NAME PAC_SOURCE_BRANCH PAC_TARGET_BRANCH
+unset PIPELINERUN_NAME PAC_ORIGINAL_PRNAME PAC_SOURCE_BRANCH PAC_TARGET_BRANCH
 # Matching branches alone cannot override a non-push PipelineRun name.
 PIPELINERUN_NAME="component-on-pull-request-abc123"
 PAC_SOURCE_BRANCH=main
 PAC_TARGET_BRANCH=refs/heads/main
 run_pass "retest-comment on on-pull-request pipeline classified as PR" \
   check_event_classification retest-comment true '' || failures=$((failures + 1))
-unset PIPELINERUN_NAME PAC_SOURCE_BRANCH PAC_TARGET_BRANCH
+unset PIPELINERUN_NAME PAC_ORIGINAL_PRNAME PAC_SOURCE_BRANCH PAC_TARGET_BRANCH
 
 run_pass "PR case: RHEL 9 dashboard" \
   check_cpe quay.io/rhoai/odh-dashboard-rhel9:rhoai-3.3 'cpe:/a:redhat:openshift_ai:3.3::el9' 3.3 || failures=$((failures + 1))
