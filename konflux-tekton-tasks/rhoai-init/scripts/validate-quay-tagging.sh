@@ -111,11 +111,18 @@ is_pull_request_like_event() {
   [[ "$1" == "pull_request" || "$1" == "pull_request_labeled" || "$1" == "on-comment" || "$1" == "retest-comment" || "$1" == "test-all-comment" || "$1" == "retest-all-comment" || "$1" == "test-comment" || "$1" == "Merge Request" || "$1" == "MergeRequest" ]]
 }
 
-# True when a /retrigger comment created an on-push PipelineRun.
-# PaC sets event-type to retest-comment for both /retest (PR) and /retrigger (push),
-# but the PipelineRun name contains "-on-push-" only for push pipelines.
+# True when a commit-comment GitOps command created an on-push PipelineRun.
+# PaC uses the same comment event types for commit comments and PR comments;
+# matching source/target branches distinguish commit comments from PR comments.
+# The PipelineRun name is an additional guard against misclassifying a PR run.
 is_retrigger_on_push() {
-  [[ "$1" == "retest-comment" ]] && [[ "${PIPELINERUN_NAME:-}" == *"-on-push-"* ]] && [[ "${PIPELINERUN_NAME:-}" != *"-on-pull-request-"* ]]
+  case "$1" in
+    test-comment|test-all-comment|retest-comment|retest-all-comment|cancel-comment|cancel-all-comment|on-comment) ;;
+    *) return 1 ;;
+  esac
+  [[ -n "${PAC_SOURCE_BRANCH:-}" && -n "${PAC_TARGET_BRANCH:-}" ]] || return 1
+  [[ "${PAC_SOURCE_BRANCH#refs/heads/}" == "${PAC_TARGET_BRANCH#refs/heads/}" ]] || return 1
+  [[ "${PIPELINERUN_NAME:-}" == *"-on-push-"* ]] && [[ "${PIPELINERUN_NAME:-}" != *"-on-pull-request-"* ]]
 }
 
 normalize_github_repo_url() {
