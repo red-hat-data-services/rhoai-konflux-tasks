@@ -569,14 +569,9 @@ spec:
         echo -n "true" > "$(results.skip-slack-message.path)"
       fi
 
-      # Mute all on-push PipelineRuns (component, operator, bundle, FBC, etc.)
-      if [[ "$pipelinerun_name" == *"-on-push"* ]]; then
-        echo "on-push pipeline detected (${pipelinerun_name}), skipping slack message"
-        echo -n "true" > "$(results.skip-slack-message.path)"
-      fi
-
       # Route z-stream failures to a dedicated webhook; everything else stays on slack-webhook.
       # z-stream = patch release branch rhoai-X.Y.Z (not y-stream rhoai-X.Y, not EA rhoai-X.Y-ea.N).
+      # on-push builds are not muted; they follow the same branch-based webhook routing.
       slack_webhook_key="slack-webhook"
       if [[ "${TARGET_BRANCH:-}" =~ ^rhoai-[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         slack_webhook_key="slack-webhook-zstream"
