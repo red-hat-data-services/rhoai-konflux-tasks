@@ -28,6 +28,8 @@ spec:
     name: slack-message-failure-text
   - description: Skip slack message
     name: skip-slack-message
+  - description: Secret key in rhoai-konflux-secret for the Slack incoming webhook (slack-webhook or slack-webhook-zstream)
+    name: slack-webhook-key
   - description: cpe id for the built image
     name: cpe-id
   - description: Image registry (e.g., quay.io)
@@ -566,6 +568,18 @@ spec:
         echo "pull request pipeline detected, skipping slack message"
         echo -n "true" > "$(results.skip-slack-message.path)"
       fi
+
+      # Route z-stream failures to a dedicated webhook; everything else stays on slack-webhook.
+      # z-stream = patch release branch rhoai-X.Y.Z (not y-stream rhoai-X.Y, not EA rhoai-X.Y-ea.N).
+      # on-push builds are not muted; they follow the same branch-based webhook routing.
+      slack_webhook_key="slack-webhook"
+      if [[ "${TARGET_BRANCH:-}" =~ ^rhoai-[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        slack_webhook_key="slack-webhook-zstream"
+        echo "z-stream target branch detected (${TARGET_BRANCH}); using webhook key ${slack_webhook_key}"
+      else
+        echo "non-z-stream target branch (${TARGET_BRANCH:-unset}); using webhook key ${slack_webhook_key}"
+      fi
+      echo -n "${slack_webhook_key}" > "$(results.slack-webhook-key.path)"
 
       # Tag @rhoai-releng for stage FBCF build failures
       if [[ "$BUILD_TYPE" == "stage" ]]; then
